@@ -3,6 +3,7 @@
 #import <Security/SecureTransport.h>
 #import <substrate.h>
 #import "ASFXBootstrapBridge.h"
+#import "ASFXLoginRelay.h"
 #import "ASFXStoreCompatibility.h"
 
 
@@ -42,6 +43,7 @@ static OSStatus ASFXSSLHandshake(SSLContextRef context) {
     return handshakeStatus;
 }
 
+// Redeem and login changes from Pod's PR #9. Thank you Pod
 static NSURLRequest *ASFXFinalRewrite(NSURLRequest *request) {
     NSString *absolute = [[request URL] absoluteString];
     if ([absolute hasPrefix:@"https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/freeProductCodeWizard"]) {
@@ -56,6 +58,7 @@ static NSURLRequest *ASFXFinalRewrite(NSURLRequest *request) {
 
 %ctor {
     [ASFXBootstrapBridge install];
+    [ASFXLoginRelay install];
     MSHookFunction((void *)SSLHandshake,
                    (void *)ASFXSSLHandshake,
                    (void **)&ASFXOriginalSSLHandshake);

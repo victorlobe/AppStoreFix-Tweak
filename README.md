@@ -9,7 +9,7 @@ An iOS tweak that restores the App Store, iTunes Store, iBooks Store and Podcast
 ## What it fixes
 
 - Redirects legacy iTunes Store session requests to the current Store session endpoint
-- Fixes Store login by adding the trailing slash that Apple's `authenticate` endpoint now requires
+- Fixes Store login by adding the trailing slash that Apple's `authenticate` endpoint now requires and retries it or switches to `auth/v1/native/fast` when Apple does not answer properly
 - Repairs legacy search requests and the storefront identifier used by older clients
 - Adds the missing form content type for older product purchase requests
 - Relays older storefront bootstrap resources to their newer equivalents, including the pages Apple now serves from `music.apple.com`, `books.apple.com` and `podcasts.apple.com`
@@ -52,9 +52,10 @@ Older Store clients still request Store domains, paths, storefront resources, an
 1. Legacy session and storefront URLs are rewritten to compatible endpoints.
 2. The `authenticateAccount` URL from the Store URL bag gets the trailing slash that the `authenticate` endpoint now expects.
 3. Store search and purchase requests receive the endpoint and header adjustments expected by the service.
-4. Legacy storefront bootstrap scripts are redirected or patched before they are returned to the Store apps.
-5. The Store URL bag is accepted and passed back to the client in a form the old Store apps understand.
-6. SecureTransport is constrained to TLS 1.0 to 1.2 for the legacy connection path.
+4. Logins are sent by `ASFXLoginRelay`. Every try uses its own connection and respects Apple's `Retry-After`. An endpoint that answers with 404 is skipped for the rest of the login. When an endpoint fails, the other one takes over, and both take turns for up to 75 seconds before the Store app sees an error. iOS 6.1 and later start with `authenticate`, older versions with `native/fast`.
+5. Legacy storefront bootstrap scripts are redirected or patched before they are returned to the Store apps.
+6. The Store URL bag is accepted and passed back to the client in a form the old Store apps understand.
+7. SecureTransport is constrained to TLS 1.0 to 1.2 for the legacy connection path.
 
 ## Known limitations
 
@@ -110,7 +111,7 @@ Thanks to Pod for all of these changes!
 
 Special thanks to Requis, Bag.xml, and nekokawa. Their work on iTunesStoreX and AppStoreFix provided valuable technical reference during development.
 
-Thanks to Pod for the login fix from [NewerStoreLoginFix](https://github.com/Epixx512/NewerStoreLoginFix).
+Thanks to Pod for the login fix from [NewerStoreLoginFix](https://github.com/Epixx512/NewerStoreLoginFix), the `native/fast` login for iOS 6.0 and earlier and the idea and research behind the login retries and fallback.
 
 ## Author
 

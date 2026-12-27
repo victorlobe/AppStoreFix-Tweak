@@ -111,10 +111,19 @@ NSString *ASFXDefaultStoreFront(void) {
 
 
 
+static BOOL ASFXIsAuthenticateRequest(NSURLRequest *request) {
+    return [[[request URL] path] rangeOfString:@"/WebObjects/MZFinance.woa/wa/authenticate"].location != NSNotFound;
+}
+
+static void ASFXExtendLoginTimeout(NSMutableURLRequest *request) {
+    if ([request timeoutInterval] < 90.0) [request setTimeoutInterval:90.0];
+}
+
 NSMutableURLRequest *ASFXPrepareStoreRequest(NSMutableURLRequest *request) {
     if (![request isKindOfClass:[NSMutableURLRequest class]]) {
         return request;
     }
+    if (ASFXIsAuthenticateRequest(request)) ASFXExtendLoginTimeout(request);
 
     NSString *requestStoreFront = [request valueForHTTPHeaderField:@"X-Apple-Store-Front"];
     NSString *repairedStoreFront = ASFXRepairStoreFront(requestStoreFront);
@@ -223,15 +232,15 @@ static NSData *ASFXPlistDataFromMultipart(NSData *body, NSString *contentType) {
     return [NSPropertyListSerialization dataFromPropertyList:dict format:NSPropertyListXMLFormat_v1_0 errorDescription:&error];
 }
 
-NSMutableURLRequest *ASFXRewriteAuthenticateRequest(NSMutableURLRequest *request) {
-    if (![request isKindOfClass:[NSMutableURLRequest class]]) return request;
-    NSURL *url = [request URL];
-    if ([[url path] rangeOfString:@"/WebObjects/MZFinance.woa/wa/authenticate"].location == NSNotFound) return request;
-    if ([request valueForHTTPHeaderField:@"X-Apple-ActionSignature"] != nil) return request;
+static NSString *const ASFXOriginalLoginKey = @"com.victorlobe.appstorefix.original-login";
+
+// From Pod's PR #9. Thank you Pod
+NSMutableURLRequest *ASFXNativeFastRequest(NSMutableURLRequest *request) {
     NSString *method = [request HTTPMethod];
-    NSString *query = [url query];
+    NSString *query = [[request URL] query];
     NSString *contentType = [request valueForHTTPHeaderField:@"Content-Type"];
     [request setURL:[NSURL URLWithString:@"https://auth.itunes.apple.com/auth/v1/native/fast"]];
+    [request setValue:nil forHTTPHeaderField:@"X-Apple-ActionSignature"];
     if ([method isEqualToString:@"GET"]) {
         [request setHTTPMethod:@"POST"];
         [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
@@ -243,6 +252,41 @@ NSMutableURLRequest *ASFXRewriteAuthenticateRequest(NSMutableURLRequest *request
             [request setHTTPBody:plist];
         }
     }
+    return request;
+}
+
+static void ASFXRememberOriginalLogin(NSMutableURLRequest *request) {
+    NSMutableDictionary *original = [NSMutableDictionary dictionary];
+    [original setValue:[[request URL] absoluteString] forKey:@"url"];
+    [original setValue:[request HTTPMethod] forKey:@"method"];
+    [original setValue:[request valueForHTTPHeaderField:@"Content-Type"] forKey:@"type"];
+    [original setValue:[request HTTPBody] forKey:@"body"];
+    [NSURLProtocol setProperty:original forKey:ASFXOriginalLoginKey inRequest:request];
+}
+
+NSURLRequest *ASFXOriginalAuthenticateRequest(NSURLRequest *request) {
+    NSDictionary *original = [NSURLProtocol propertyForKey:ASFXOriginalLoginKey inRequest:request];
+    NSURL *url = [NSURL URLWithString:[original objectForKey:@"url"] ?: @""];
+    if ([[url host] length] == 0) return nil;
+
+    NSMutableString *absolute = [NSMutableString stringWithFormat:@"%@://%@%@/", [url scheme], [url host], [url path]];
+    if ([url query] != nil) [absolute appendFormat:@"?%@", [url query]];
+
+    NSMutableURLRequest *login = [request mutableCopy];
+    [login setURL:[NSURL URLWithString:absolute]];
+    [login setHTTPMethod:[original objectForKey:@"method"]];
+    [login setValue:[original objectForKey:@"type"] forHTTPHeaderField:@"Content-Type"];
+    [login setHTTPBody:[original objectForKey:@"body"]];
+    return login;
+}
+
+NSMutableURLRequest *ASFXRewriteAuthenticateRequest(NSMutableURLRequest *request) {
+    if (![request isKindOfClass:[NSMutableURLRequest class]]) return request;
+    if (!ASFXIsAuthenticateRequest(request)) return request;
+    ASFXExtendLoginTimeout(request);
+    if ([request valueForHTTPHeaderField:@"X-Apple-ActionSignature"] != nil) return request;
+    ASFXRememberOriginalLogin(request);
+    ASFXNativeFastRequest(request);
     NSLog(@"[AppStoreFix] authenticate rewritten to %@ (method=%@ bodyLen=%lu)", [request URL], [request HTTPMethod], (unsigned long)[[request HTTPBody] length]);
     return request;
 }
