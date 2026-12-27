@@ -64,6 +64,12 @@ Older Store clients still request Store domains, paths, storefront resources, an
 
 ## Changelog
 
+### Version 3.2
+- Signing in is much more reliable now. Apple's login servers currently fail a lot, so AppStoreFix keeps trying for up to 75 seconds before you see an error.
+- If one login server doesn't work, the other one is used automatically.
+- When Apple limits sign ins, AppStoreFix waits and tries again on its own. 
+- Thanks to Pod for finding the problem and for the idea behind this fix!
+
 ### Version 3.1.2
 
 - Added a package Icon.
