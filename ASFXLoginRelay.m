@@ -1,6 +1,8 @@
 #import "ASFXLoginRelay.h"
 #import "ASFXStoreCompatibility.h"
+#import "ASFXLog.h"
 #import <CFNetwork/CFNetwork.h>
+#import <Security/SecureTransport.h>
 
 
 static const NSUInteger ASFXLoginQuickTries = 3;
@@ -11,6 +13,10 @@ static const NSTimeInterval ASFXLoginAlternateDelay = 8.0;
 static const NSTimeInterval ASFXLoginAttemptTimeout = 20.0;
 static const NSTimeInterval ASFXLoginTotalTimeout = 75.0;
 static const NSTimeInterval ASFXLoginMinAttemptTime = 5.0;
+
+static NSString *const ASFXLoginAddresses[] = {@"17.32.214.253", @"17.157.96.169"};
+static const NSUInteger ASFXLoginAddressCount = sizeof(ASFXLoginAddresses) / sizeof(ASFXLoginAddresses[0]);
+static NSUInteger ASFXLoginAddressIndex = 0;
 
 
 
@@ -93,6 +99,7 @@ static NSData *ASFXRequestBody(NSURLRequest *request) {
     NSTimer *_timer;
     NSUInteger _redirects;
     NSMutableArray *_setCookies;
+    NSString *_address;
 }
 
 - (void)dealloc {
@@ -128,13 +135,30 @@ static NSData *ASFXRequestBody(NSURLRequest *request) {
 }
 
 - (void)failWithCode:(NSInteger)code {
+    if (_address != nil) ASFXLoginAddressIndex++;
     self.status = 0;
     self.error = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
     [self finish];
 }
 
 - (void)timedOut {
-    [self failWithCode:NSURLErrorTimedOut];
+    [self failWithCode:_address != nil ? NSURLErrorNetworkConnectionLost : NSURLErrorTimedOut];
+}
+
+- (BOOL)canUseAddressAfterError:(NSError *)error {
+    return _address == nil && [error code] == errSSLPeerHandshakeFail && ASFXIsNativeFastURL([self.request URL]);
+}
+
+- (void)openWithAddress {
+    [self closeStream];
+    _address = ASFXLoginAddresses[ASFXLoginAddressIndex % ASFXLoginAddressCount];
+    ASFXLog(@"login server refused the connection, using %@", _address);
+    [self open];
+}
+
+static void ASFXConnectToAddress(CFReadStreamRef stream, NSString *host) {
+    NSDictionary *settings = [NSDictionary dictionaryWithObject:host forKey:(__bridge NSString *)kCFStreamSSLPeerName];
+    CFReadStreamSetProperty(stream, kCFStreamPropertySSLSettings, (__bridge CFDictionaryRef)settings);
 }
 
 static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event, void *info) {
@@ -153,6 +177,9 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
 // Every request gets its own connection like GSAPort. Thank you Pod
 - (void)open {
     NSURL *url = [self.request URL];
+    NSString *host = [url host];
+    BOOL useAddress = _address != nil && ASFXIsNativeFastURL(url);
+    if (useAddress) url = [[NSURL alloc] initWithScheme:[url scheme] host:_address path:[url path]];
     NSData *body = [self.request HTTPBody];
     self.body = [NSMutableData data];
 
@@ -165,6 +192,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
         if ([skipped containsObject:[name lowercaseString]]) continue;
         CFHTTPMessageSetHeaderFieldValue(message, (__bridge CFStringRef)name, (__bridge CFStringRef)[headers objectForKey:name]);
     }
+    if (useAddress) CFHTTPMessageSetHeaderFieldValue(message, CFSTR("Host"), (__bridge CFStringRef)host);
     CFHTTPMessageSetHeaderFieldValue(message, CFSTR("Accept-Encoding"), CFSTR("identity"));
     NSString *cookies = [self cookieHeader];
     if ([cookies length] != 0) {
@@ -184,6 +212,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
         return;
     }
 
+    if (useAddress) ASFXConnectToAddress(_stream, host);
     CFReadStreamSetProperty(_stream, kCFStreamPropertyHTTPAttemptPersistentConnection, kCFBooleanFalse);
     CFReadStreamSetProperty(_stream, kCFStreamPropertyHTTPShouldAutoredirect, kCFBooleanFalse);
     CFDictionaryRef proxy = CFNetworkCopySystemProxySettings();
@@ -211,7 +240,11 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
 
     if (event == kCFStreamEventErrorOccurred) {
         NSError *error = CFBridgingRelease(CFReadStreamCopyError(_stream));
-        NSLog(@"[AppStoreFix] login connection failed: %@ %ld", [error domain], (long)[error code]);
+        ASFXLog(@"login connection failed: %@ %ld", [error domain], (long)[error code]);
+        if ([self canUseAddressAfterError:error]) {
+            [self openWithAddress];
+            return;
+        }
         [self failWithCode:NSURLErrorNetworkConnectionLost];
         return;
     }
@@ -269,13 +302,13 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
     NSURL *target = [[NSURL URLWithString:ASFXHeader(self.headers, @"Location")
                             relativeToURL:[self.request URL]] absoluteURL];
     if (!ASFXIsTrustedLoginURL(target) || ++_redirects > ASFXLoginMaxRedirects) {
-        NSLog(@"[AppStoreFix] login redirect to %@ refused", [target host]);
+        ASFXLog(@"login redirect to %@ refused", [target host]);
         [self failWithCode:NSURLErrorHTTPTooManyRedirects];
         return;
     }
 
     [self addCookies:cookies];
-    NSLog(@"[AppStoreFix] login redirected to %@", ASFXLoginName(target));
+    ASFXLog(@"login redirected to %@", ASFXLoginName(target));
     [self.request setURL:target];
     [self open];
 }
@@ -370,14 +403,14 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
         [_endpoints addObject:[ASFXLoginEndpoint endpointWithRequest:fallback quickTries:ASFXLoginQuickTries]];
     }
 
-    NSLog(@"[AppStoreFix] login started");
+    ASFXLog(@"login started");
     _deadline = CFAbsoluteTimeGetCurrent() + ASFXLoginTotalTimeout;
     _endpoint = [_endpoints objectAtIndex:0];
     [self startAttempt];
 }
 
 - (void)stopLoading {
-    if (_attempt != nil || _retryTimer != nil) NSLog(@"[AppStoreFix] login cancelled by the Store");
+    if (_attempt != nil || _retryTimer != nil) ASFXLog(@"login cancelled by the Store");
     [_retryTimer invalidate];
     _retryTimer = nil;
     [_attempt cancel];
@@ -414,7 +447,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
     name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![[[attempt.request URL] lastPathComponent] isEqualToString:name]) return NO;
 
-    NSLog(@"[AppStoreFix] login TEST: simulated failure, nothing sent");
+    ASFXLog(@"login TEST: simulated failure, nothing sent");
     attempt.status = 503;
     [self attemptDidFinish:attempt];
     return YES;
@@ -423,9 +456,10 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
 
 - (void)attemptDidFinish:(ASFXLoginAttempt *)attempt {
     BOOL accepted = attempt.status != 0 && ASFXIsStoreAnswer(attempt.status, attempt.body);
-    NSLog(@"[AppStoreFix] login %@ try %lu: status=%ld error=%ld bytes=%lu%@",
+    ASFXLog(@"login %@ try %lu: status=%ld error=%ld bytes=%lu%@",
           ASFXLoginName([attempt.request URL]), (unsigned long)_endpoint.failures + 1, (long)attempt.status,
           (long)[attempt.error code], (unsigned long)[attempt.body length], accepted ? @" accepted" : @"");
+    if (attempt.status != 0) ASFXDebugLog(@"login answer: %@", ASFXStoreErrorSummary(attempt.body) ?: @"no error");
     _attempt = nil;
 
     if (accepted) {
@@ -442,7 +476,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
     if ([attempt.error code] == NSURLErrorTimedOut || attempt.status == 404) _endpoint.dropped = YES;
     if (attempt.status == 429) {
         NSTimeInterval retryAfter = [ASFXHeader(attempt.headers, @"Retry-After") doubleValue];
-        NSLog(@"[AppStoreFix] login rate limited for %.0fs, %.0fs left", retryAfter, [self timeLeft]);
+        ASFXLog(@"login rate limited for %.0fs, %.0fs left", retryAfter, [self timeLeft]);
         _endpoint.notBefore = now + retryAfter + ASFXLoginRetryDelay;
     }
 
@@ -454,7 +488,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
     }
 
     _endpoint = next;
-    NSLog(@"[AppStoreFix] login continues with %@ in %.1fs", ASFXLoginName([next.request URL]), start - now);
+    ASFXLog(@"login continues with %@ in %.1fs", ASFXLoginName([next.request URL]), start - now);
     _retryTimer = [NSTimer timerWithTimeInterval:start - now target:self selector:@selector(startAttempt) userInfo:nil repeats:NO];
     [[NSRunLoop currentRunLoop] addTimer:_retryTimer forMode:NSRunLoopCommonModes];
 }
@@ -487,7 +521,7 @@ static void ASFXLoginStreamEvent(CFReadStreamRef stream, CFStreamEventType event
 }
 
 - (void)giveUpAfterAttempt:(ASFXLoginAttempt *)attempt {
-    NSLog(@"[AppStoreFix] login failed on every endpoint. We're fucked.");
+    ASFXLog(@"login failed on every endpoint. We're fucked.");
     if (_lastAnswer != nil) {
         [self deliver:_lastAnswer];
         return;

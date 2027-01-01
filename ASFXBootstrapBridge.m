@@ -1,4 +1,5 @@
 #import "ASFXBootstrapBridge.h"
+#import "ASFXLog.h"
 
 
 static NSString * const ASFXRelayMarker = @"com.victorlobe.appstorefix.storefront-relay";
@@ -284,9 +285,9 @@ static NSURL *ASFXStorefrontURL(NSURL *url) {
     NSData *merged = self.legacyScript ? ASFXScriptWithLegacyBuyButton(self.script, self.legacyScript) : nil;
     if (merged) {
         body = merged;
-        NSLog(@"[AppStoreFix] iOS 6 buy button restored for %@", self.originalURL);
+        ASFXLog(@"iOS 6 buy button restored for %@", self.originalURL);
     } else {
-        NSLog(@"[AppStoreFix] iOS 6 buy button unavailable for %@", self.originalURL);
+        ASFXLog(@"iOS 6 buy button unavailable for %@", self.originalURL);
     }
     body = ASFXScriptWithEmptyPageNotice(body);
 
@@ -318,6 +319,7 @@ static NSURL *ASFXStorefrontURL(NSURL *url) {
     if (connection == self.legacyConnection) {
         if ([response isKindOfClass:[NSHTTPURLResponse class]] &&
             [(NSHTTPURLResponse *)response statusCode] != 200) {
+            ASFXDebugLog(@"iOS 6 storefront script answer %ld", (long)[(NSHTTPURLResponse *)response statusCode]);
             [self legacyScriptDidFail];
         }
         return;
@@ -326,6 +328,7 @@ static NSURL *ASFXStorefrontURL(NSURL *url) {
     NSURLResponse *visibleResponse = response;
     if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+        ASFXDebugLog(@"storefront resource answer %ld: %@", (long)[http statusCode], [http URL]);
         visibleResponse = [[NSHTTPURLResponse alloc]
             initWithURL:self.originalURL
             statusCode:[http statusCode]
@@ -381,11 +384,12 @@ static NSURL *ASFXStorefrontURL(NSURL *url) {
 
 - (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
     if (connection == self.legacyConnection) {
-        NSLog(@"[AppStoreFix] iOS 6 storefront script failed: %@", error);
+        ASFXLog(@"iOS 6 storefront script failed: %@", error);
         [self legacyScriptDidFail];
         return;
     }
 
+    ASFXLog(@"storefront resource failed: %@ %@", self.originalURL, ASFXErrorSummary(error));
     [self.legacyConnection cancel];
     self.legacyConnection = nil;
     [[self.owner client] URLProtocol:self.owner didFailWithError:error];
@@ -432,7 +436,7 @@ static NSURL *ASFXStorefrontURL(NSURL *url) {
         return;
     }
 
-    NSLog(@"[AppStoreFix] storefront resource relay: %@%@",
+    ASFXLog(@"storefront resource relay: %@%@",
           sourceURL, alternateURL ? [NSString stringWithFormat:@" -> %@", alternateURL] : @" (script patch)");
 
     NSMutableURLRequest *forwarded = [self.request mutableCopy];

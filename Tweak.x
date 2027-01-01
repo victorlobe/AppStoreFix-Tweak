@@ -3,6 +3,7 @@
 #import <Security/SecureTransport.h>
 #import <substrate.h>
 #import "ASFXBootstrapBridge.h"
+#import "ASFXLog.h"
 #import "ASFXLoginRelay.h"
 #import "ASFXStoreCompatibility.h"
 
@@ -15,9 +16,9 @@ static OSStatus ASFXSSLHandshake(SSLContextRef context) {
     OSStatus handshakeStatus = ASFXOriginalSSLHandshake(context);
 	
 	
-    if (handshakeStatus == noErr ||
-        handshakeStatus == errSSLWouldBlock ||
-        handshakeStatus == errSSLServerAuthCompleted) {
+    if (handshakeStatus == errSSLWouldBlock ||
+        handshakeStatus == errSSLServerAuthCompleted ||
+        (handshakeStatus == noErr && !ASFXDebugLogEnabled())) {
         return handshakeStatus;
     }
 
@@ -32,7 +33,12 @@ static OSStatus ASFXSSLHandshake(SSLContextRef context) {
     }
     peer[peerLength] = '\0';
 
-    NSLog(@"[AppStoreFix] SecureTransport failed host=%s min=%d max=%d handshake=%d negotiated=%d read=%d",
+    if (handshakeStatus == noErr) {
+        ASFXDebugLog(@"SecureTransport connected host=%s negotiated=%d", peer, (int)negotiatedProtocol);
+        return handshakeStatus;
+    }
+
+    ASFXLog(@"SecureTransport failed host=%s min=%d max=%d handshake=%d negotiated=%d read=%d",
           peer,
           (int)minStatus,
           (int)maxStatus,
@@ -49,20 +55,38 @@ static NSURLRequest *ASFXFinalRewrite(NSURLRequest *request) {
     if ([absolute hasPrefix:@"https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/freeProductCodeWizard"]) {
         NSMutableURLRequest *newReq = [request mutableCopy];
         [newReq setValue:@"iTunes/12.6.2 (Macintosh; OS X 10.9.5) AppleWebKit/625.2.8.11.9.1" forHTTPHeaderField:@"User-Agent"];
-        NSLog(@"[AppStoreFix] User-Agent set for freeProductCodeWizard");
+        ASFXLog(@"User-Agent set for freeProductCodeWizard");
         return newReq;
     }
     if ([[[request URL] path] rangeOfString:@"/WebObjects/MZFinance.woa/wa/authenticate"].location == NSNotFound) return request;
     return ASFXRewriteAuthenticateRequest([request mutableCopy]);
 }
 
+@interface ISOperation : NSOperation
+@end
+
+@interface ISURLOperation : ISOperation
+@end
+
+@interface SUWebViewDelegate : NSObject
+@end
+
+@interface SUWebViewManager : NSObject
+@end
+
+@interface ISDialog : NSObject
+- (NSString *)title;
+- (NSString *)message;
+@end
+
 %ctor {
     [ASFXBootstrapBridge install];
     [ASFXLoginRelay install];
+    ASFXInstallDebugLog();
     MSHookFunction((void *)SSLHandshake,
                    (void *)ASFXSSLHandshake,
                    (void **)&ASFXOriginalSSLHandshake);
-    NSLog(@"[AppStoreFix] Store compatibility loaded");
+    ASFXLog(@"Store compatibility loaded");
 }
 
 // Bag patch for the login URL taken from Pod's NewerStoreLoginFix. Thank you Pod
@@ -114,12 +138,161 @@ static NSURLRequest *ASFXFinalRewrite(NSURLRequest *request) {
         accepted = result == kSecTrustResultProceed || result == kSecTrustResultUnspecified;
     }
     if (!accepted) {
-        NSLog(@"[AppStoreFix] trust evaluation rejected status=%d result=%d", (int)status, (int)result);
+        ASFXLog(@"trust evaluation rejected status=%d result=%d", (int)status, (int)result);
     }
     return accepted;
 }
 
+- (void)connection:(NSURLConnection *)connection didReceiveResponse:(NSURLResponse *)response {
+    NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;
+    ASFXDebugLog(@"response %ld %@ %lld bytes %@", (long)status, [response MIMEType], [response expectedContentLength], [response URL]);
+    %orig;
+}
+
+- (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
+    ASFXDebugLog(@"%@ connection failed: %@", [self class], ASFXErrorSummary(error));
+    %orig;
+}
+
 %end
+
+%hook ISOperation
+
+- (void)setError:(NSError *)error {
+    if (error != nil) ASFXDebugLog(@"%@ error: %@", [self class], ASFXErrorSummary(error));
+    %orig;
+}
+
+%end
+
+%hook ISDialog
+
+- (id)initWithDialogDictionary:(NSDictionary *)dictionary {
+    id dialog = %orig;
+    ASFXDebugLog(@"dialog: %@ | %@", [dialog title], [dialog message]);
+    return dialog;
+}
+
+- (id)initWithError:(NSError *)error {
+    id dialog = %orig;
+    ASFXDebugLog(@"dialog for %@: %@ | %@", ASFXErrorSummary(error), [dialog title], [dialog message]);
+    return dialog;
+}
+
+- (id)initWithTitle:(NSString *)title message:(NSString *)message {
+    ASFXDebugLog(@"dialog: %@ | %@", title, message);
+    return %orig;
+}
+
+%end
+
+%hook ISPropertyListProvider
+
+- (BOOL)parseData:(NSData *)data returningError:(NSError **)error {
+    if (ASFXDebugLogEnabled()) {
+        NSString *summary = ASFXStoreErrorSummary(data);
+        if (summary != nil) ASFXDebugLog(@"Store answer: %@", summary);
+    }
+    return %orig;
+}
+
+%end
+
+%hook SUPurchaseManager
+
+- (void)purchaseRequest:(id)request purchaseDidFail:(id)purchase withError:(NSError *)error {
+    ASFXDebugLog(@"purchase failed: %@", ASFXErrorSummary(error));
+    %orig;
+}
+
+%end
+
+static void ASFXLogPageResponse(NSURLResponse *response) {
+    if (!ASFXDebugLogEnabled()) return;
+
+    NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;
+    if (status < 400 && [[response MIMEType] hasPrefix:@"image/"]) return;
+    ASFXDebugLog(@"page response %ld %@ %@", (long)status, [response MIMEType], [response URL]);
+}
+
+%group WebPagesIOS5
+
+%hook SUWebViewDelegate
+
+- (void)webView:(id)webView resource:(id)resource didReceiveResponse:(NSURLResponse *)response fromDataSource:(id)source {
+    ASFXLogPageResponse(response);
+    %orig;
+}
+
+- (void)webView:(id)webView resource:(id)resource didFailLoadingWithError:(NSError *)error fromDataSource:(id)source {
+    ASFXDebugLog(@"page resource failed: %@", ASFXErrorSummary(error));
+    %orig;
+}
+
+- (void)webView:(id)webView runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(id)frame {
+    ASFXDebugLog(@"page alert: %@", message);
+    %orig;
+}
+
+%end
+
+%hook SUWebViewController
+
+- (void)webView:(id)webView didFailLoadWithError:(NSError *)error {
+    ASFXDebugLog(@"page failed: %@", ASFXErrorSummary(error));
+    %orig;
+}
+
+- (void)webViewDidFinishLoad:(id)webView {
+    ASFXDebugLog(@"page finished");
+    %orig;
+}
+
+%end
+
+%end
+
+%group WebPagesIOS6
+
+%hook SUWebViewManager
+
+- (void)webView:(id)webView resource:(id)resource didReceiveResponse:(NSURLResponse *)response fromDataSource:(id)source {
+    ASFXLogPageResponse(response);
+    %orig;
+}
+
+- (void)uiWebView:(id)webView resource:(id)resource didFailLoadingWithError:(NSError *)error fromDataSource:(id)source {
+    ASFXDebugLog(@"page resource failed: %@", ASFXErrorSummary(error));
+    %orig;
+}
+
+- (void)webView:(id)webView runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(id)frame {
+    ASFXDebugLog(@"page alert: %@", message);
+    %orig;
+}
+
+- (void)webView:(id)webView didFailLoadWithError:(NSError *)error {
+    ASFXDebugLog(@"page failed: %@", ASFXErrorSummary(error));
+    %orig;
+}
+
+- (void)webViewDidFinishLoad:(id)webView {
+    ASFXDebugLog(@"page finished");
+    %orig;
+}
+
+%end
+
+%end
+
+%ctor {
+    %init;
+    if ([%c(SUWebViewManager) instancesRespondToSelector:@selector(uiWebView:resource:didFailLoadingWithError:fromDataSource:)]) {
+        %init(WebPagesIOS6);
+    } else if (%c(SUWebViewDelegate) != nil) {
+        %init(WebPagesIOS5);
+    }
+}
 
 %hook ISStoreURLOperation
 
@@ -133,11 +306,13 @@ static NSURLRequest *ASFXFinalRewrite(NSURLRequest *request) {
 
 - (BOOL)checkData:(id)data againstSignature:(id)signature {
     if (ASFXLooksLikeStoreURLBagData(data)) {
-        NSLog(@"[AppStoreFix] accepted Store URL bag signature");
+        ASFXLog(@"accepted Store URL bag signature");
         return YES;
     }
 
-    return %orig;
+    BOOL valid = %orig;
+    ASFXDebugLog(@"signature check: %@", valid ? @"valid" : @"invalid");
+    return valid;
 }
 
 %end

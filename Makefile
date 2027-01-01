@@ -27,8 +27,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = AppStoreFix
 
-AppStoreFix_FILES = Tweak.x ASFXBootstrapBridge.m ASFXLoginRelay.m ASFXStoreCompatibility.m
-AppStoreFix_CFLAGS = -fobjc-arc
+AppStoreFix_FILES = Tweak.x ASFXBootstrapBridge.m ASFXLoginRelay.m ASFXStoreCompatibility.m ASFXLog.m
+AppStoreFix_CFLAGS = -fobjc-arc -DASFX_VERSION='"$(shell sed -n "s/^Version: //p" control)"'
 AppStoreFix_FRAMEWORKS = Security CFNetwork
 
 include $(THEOS_MAKE_PATH)/tweak.mk

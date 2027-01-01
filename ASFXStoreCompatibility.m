@@ -1,4 +1,5 @@
 #import "ASFXStoreCompatibility.h"
+#import "ASFXLog.h"
 
 static BOOL ASFXIsHistoricalStoreHost(NSString *host) {
     if ([host isEqualToString:@"ax.init.itunes.apple.com"])
@@ -43,7 +44,7 @@ NSURL *ASFXStoreURLForRequest(NSURL *url) {
 
     NSURL *result = [NSURL URLWithString:rewritten];
     if (result != nil) {
-        NSLog(@"[AppStoreFix] URL bag endpoint: %@ -> %@", url, result);
+        ASFXLog(@"URL bag endpoint: %@ -> %@", url, result);
         return result;
     }
 
@@ -98,7 +99,7 @@ void ASFXRememberBagStoreFront(id value) {
         }
         ASFXBagStoreFrontID = [value copy];
     }
-    NSLog(@"[AppStoreFix] default storefront from URL bag: %@", value);
+    ASFXLog(@"default storefront from URL bag: %@", value);
 }
 
 NSString *ASFXDefaultStoreFront(void) {
@@ -149,7 +150,7 @@ NSMutableURLRequest *ASFXPrepareStoreRequest(NSMutableURLRequest *request) {
         NSURL *searchURL = [NSURL URLWithString:rewritten];
         if (searchURL != nil) {
             [request setURL:searchURL];
-            NSLog(@"[AppStoreFix] search endpoint rewritten: %@ -> %@", url, searchURL);
+            ASFXLog(@"search endpoint rewritten: %@ -> %@", url, searchURL);
         }
     } else if ([absolute rangeOfString:@"/WebObjects/MZBuy.woa/wa/buyProduct"].location != NSNotFound &&
                [[request HTTPMethod] isEqualToString:@"POST"] &&
@@ -287,11 +288,11 @@ NSMutableURLRequest *ASFXRewriteAuthenticateRequest(NSMutableURLRequest *request
     if ([request valueForHTTPHeaderField:@"X-Apple-ActionSignature"] != nil) return request;
     ASFXRememberOriginalLogin(request);
     ASFXNativeFastRequest(request);
-    NSLog(@"[AppStoreFix] authenticate rewritten to %@ (method=%@ bodyLen=%lu)", [request URL], [request HTTPMethod], (unsigned long)[[request HTTPBody] length]);
+    ASFXLog(@"authenticate rewritten to %@ (method=%@ bodyLen=%lu)", [request URL], [request HTTPMethod], (unsigned long)[[request HTTPBody] length]);
     return request;
 }
 
-static BOOL ASFXPreferenceEnabled(NSString *key) {
+BOOL ASFXPreferenceEnabled(NSString *key) {
     NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:
         @"/var/mobile/Library/Preferences/com.victorlobe.appstorefix.plist"];
     return [[prefs objectForKey:key] boolValue];
@@ -341,7 +342,7 @@ static void ASFXResetStaleTabOrdering(NSDictionary *dictionary) {
 
     [defaults removeObjectForKey:@"SURootSections"];
     [defaults synchronize];
-    NSLog(@"[AppStoreFix] tab ordering reset: %@ -> %@",
+    ASFXLog(@"tab ordering reset: %@ -> %@",
           [ordering componentsJoinedByString:@","], [identifiers componentsJoinedByString:@","]);
 }
 
@@ -358,7 +359,7 @@ static void ASFXResetGeniusNavigationPath(void) {
     
     [defaults removeObjectForKey:@"SUSectionNavigationPath"];
     [defaults synchronize];
-    NSLog(@"[AppStoreFix] saved Genius page dropped");
+    ASFXLog(@"saved Genius page dropped");
 }
 
 NSDictionary *ASFXPrepareStoreSectionsDictionary(NSDictionary *dictionary) {
@@ -382,7 +383,7 @@ NSDictionary *ASFXPrepareStoreSectionsDictionary(NSDictionary *dictionary) {
             NSMutableArray *remaining = [tabs mutableCopy];
             [remaining removeObjectsAtIndexes:genius];
             filteredTabs = remaining;
-            NSLog(@"[AppStoreFix] Genius tab hidden");
+            ASFXLog(@"Genius tab hidden");
         }
     }
 

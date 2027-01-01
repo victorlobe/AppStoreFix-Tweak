@@ -10,3 +10,4 @@ FOUNDATION_EXPORT BOOL ASFXLooksLikeStoreURLBagData(id data);
 FOUNDATION_EXPORT NSMutableURLRequest *ASFXRewriteAuthenticateRequest(NSMutableURLRequest *request);
 FOUNDATION_EXPORT NSMutableURLRequest *ASFXNativeFastRequest(NSMutableURLRequest *request);
 FOUNDATION_EXPORT NSURLRequest *ASFXOriginalAuthenticateRequest(NSURLRequest *request);
+FOUNDATION_EXPORT BOOL ASFXPreferenceEnabled(NSString *key);

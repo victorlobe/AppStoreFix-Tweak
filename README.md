@@ -64,6 +64,11 @@ Older Store clients still request Store domains, paths, storefront resources, an
 
 ## Changelog
 
+### Version 3.1.3
+
+- Fixed Store login failing with „Cannot connect to iTunes Store“ on some networks.
+- Added debug logging to the settings. If something does not work, turn it on, repeat the problem, turn it off again and send me the log in /var/mobile/Library/AppStoreFix.
+
 ### Version 3.1.2
 
 - Added a package Icon.

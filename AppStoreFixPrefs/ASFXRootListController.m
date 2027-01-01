@@ -2,6 +2,25 @@
 #import <UIKit/UIKit.h>
 #import "ASFXRootListController.h"
 
+@interface PSSpecifier : NSObject
+- (id)propertyForKey:(NSString *)key;
+@end
+
+
+static void ASFXCollectLogs(void) {
+	NSString *target = @"/var/mobile/Library/AppStoreFix";
+	NSString *containers = @"/var/mobile/Applications";
+	NSFileManager *manager = [NSFileManager defaultManager];
+	for (NSString *container in [manager contentsOfDirectoryAtPath:containers error:NULL]) {
+		NSString *folder = [[containers stringByAppendingPathComponent:container] stringByAppendingPathComponent:@"Library/AppStoreFix"];
+		for (NSString *name in [manager contentsOfDirectoryAtPath:folder error:NULL]) {
+			NSString *copy = [target stringByAppendingPathComponent:name];
+			[manager createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:NULL];
+			[manager removeItemAtPath:copy error:NULL];
+			[manager copyItemAtPath:[folder stringByAppendingPathComponent:name] toPath:copy error:NULL];
+		}
+	}
+}
 
 
 @implementation ASFXRootListController
@@ -53,9 +72,15 @@
 - (NSArray *)specifiers {
 	if (!_specifiers) {
 		_specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+		ASFXCollectLogs();
 	}
 
 	return _specifiers;
+}
+
+- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
+	[super setPreferenceValue:value specifier:specifier];
+	if ([[specifier propertyForKey:@"key"] isEqualToString:@"DebugLogging"]) ASFXCollectLogs();
 }
 
 
